@@ -167,6 +167,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y skopeo
+          docker buildx version
 
       - name: 登录 ghcr.io
         uses: docker/login-action@v4
@@ -175,14 +176,26 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # 只使用已验证的产物；正式 Release 是最后写入的完成标志
-      - name: 集中发布
+      - name: 推送分支与镜像
+        id: publish
         run: bash scripts/publish.sh "$VERSION" "$RUNNER_TEMP/release"
         env:
           VERSION: ${{ needs.build.outputs.version }}
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           IMAGE: ghcr.io/chen8945/ani-rss
+
+      - name: 发布 Release
+        if: steps.publish.outputs.release == 'true'
+        uses: softprops/action-gh-release@v3
+        with:
+          name: ${{ needs.build.outputs.version }}
+          tag_name: ${{ needs.build.outputs.version }}
+          body_path: ${{ runner.temp }}/release/UPDATE.md
+          files: ${{ runner.temp }}/release/ani-rss.jar
+          fail_on_unmatched_files: true
+          make_latest: 'true'
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: 清理已发布产物
         # 发布失败时保留产物供重试；清理失败不影响已完成的发布
