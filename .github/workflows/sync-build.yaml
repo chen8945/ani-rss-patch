@@ -7,8 +7,11 @@ on:
     - cron: '23 18 * * *'
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
+
+defaults:
+  run:
+    shell: bash
 
 concurrency:
   group: sync-build
@@ -17,27 +20,22 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      artifact-id: ${{ steps.artifact.outputs.artifact-id }}
     steps:
       - name: 检出仓库
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
-          # 同步上游工作流文件需要具备 Workflows 写权限的令牌
-          token: ${{ secrets.UPSTREAM_SYNC_TOKEN }}
 
       - name: 检查上游新版本
-        run: |
-          UPSTREAM=$(gh api repos/wushuo894/ani-rss/releases/latest --jq .tag_name)
-          MINE=$(gh api "repos/${{ github.repository }}/releases/latest" --jq .tag_name 2>/dev/null || true)
-          echo "上游最新: ${UPSTREAM:-无} 本仓库最新: ${MINE:-无}"
-          if [ "$UPSTREAM" = "$MINE" ]; then
-            echo "已是最新版本 $MINE 无需构建"
-            echo "SKIP=true" >> $GITHUB_ENV
-          else
-            echo "version=$UPSTREAM" >> $GITHUB_ENV
-          fi
+        id: version
+        run: bash scripts/check-version.sh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
 
       - name: 检出上游版本并应用补丁
         if: env.SKIP != 'true'
@@ -84,7 +82,11 @@ jobs:
 
       - name: 构建 JAR
         if: env.SKIP != 'true'
-        run: bash ./package.sh
+        run: |
+          bash ./package.sh
+          mkdir -p "$RUNNER_TEMP/release"
+          test -s ani-rss-application/target/ani-rss.jar
+          cp ani-rss-application/target/ani-rss.jar UPDATE.md "$RUNNER_TEMP/release/"
 
       - name: 安装 QEMU
         if: env.SKIP != 'true'
@@ -94,63 +96,100 @@ jobs:
         if: env.SKIP != 'true'
         uses: docker/setup-buildx-action@v4
 
-      - name: 登录 ghcr.io
-        if: env.SKIP != 'true'
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: 构建并推送 Docker 镜像 (temurin)
+      - name: 构建 Docker 镜像 (temurin)
         if: env.SKIP != 'true'
         uses: docker/build-push-action@v7
         with:
           context: ./
           file: ./docker/Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/chen8945/ani-rss:latest
-            ghcr.io/chen8945/ani-rss:${{ env.version }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # 多架构镜像先保存到本地，全部构建成功后再发布
+          outputs: type=oci,dest=${{ runner.temp }}/release/temurin.tar
+          cache-from: type=gha,scope=temurin
+          cache-to: type=gha,scope=temurin,mode=max,ignore-error=true
 
-      - name: 构建并推送 Docker 镜像 (openj9)
+      - name: 构建 Docker 镜像 (openj9)
         if: env.SKIP != 'true'
         uses: docker/build-push-action@v7
         with:
           context: ./
           file: ./docker/Dockerfile-openj9
           platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/chen8945/ani-rss:openj9
-            ghcr.io/chen8945/ani-rss:${{ env.version }}-openj9
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          outputs: type=oci,dest=${{ runner.temp }}/release/openj9.tar
+          cache-from: type=gha,scope=openj9
+          cache-to: type=gha,scope=openj9,mode=max,ignore-error=true
 
-      # 全部构建成功后再更新远端分支与标签，避免发布尚未构建成功的版本
-      - name: 推送分支与标签
+      - name: 校验并打包发布产物
         if: env.SKIP != 'true'
         run: |
-          # 先强推tag(重指向补丁提交) 连同上游对象一起送上去 供patch分支推送复用
-          git push --force origin "$version"
-          git push origin refs/remotes/upstream/main:refs/heads/ani-rss
-          git push origin patch --force
+          # 保存本次构建的提交，发布重试时不重新获取或生成源码
+          git bundle create "$RUNNER_TEMP/release/source.bundle" \
+            refs/heads/patch "refs/tags/$version" refs/remotes/upstream/main
+          cd "$RUNNER_TEMP/release"
+          sha256sum ani-rss.jar UPDATE.md source.bundle temurin.tar openj9.tar > SHA256SUMS
 
-      # Release 是版本检查的完成标志，最后发布以便镜像失败后可重试
-      - name: 发布 Release
+      - name: 保存发布产物
+        id: artifact
         if: env.SKIP != 'true'
-        uses: softprops/action-gh-release@v3
+        uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.version }}
-          tag_name: ${{ env.version }}
-          body: 基于 [wushuo894/ani-rss](https://github.com/wushuo894/ani-rss) ${{ env.version }} 自动构建 包含本仓库补丁
-          # 重试时覆盖同版本的更新说明，避免重复追加
-          body_path: UPDATE.md
-          token: ${{ secrets.GITHUB_TOKEN }}
-          # 跟随上游仅发布 JAR，缺失时失败，避免不完整的 Release 被视为已完成
-          fail_on_unmatched_files: true
-          files: |
-            ./ani-rss-application/target/ani-rss.jar
+          name: release-${{ github.run_id }}
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
+
+  publish:
+    needs: build
+    if: needs.build.outputs.version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: write
+      contents: write
+      packages: write
+    steps:
+      - name: 检出发布脚本
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          # 同步上游工作流文件需要具备 Workflows 写权限的令牌
+          token: ${{ secrets.UPSTREAM_SYNC_TOKEN }}
+
+      - name: 下载已构建的发布产物
+        uses: actions/download-artifact@v4
+        with:
+          name: release-${{ github.run_id }}
+          path: ${{ runner.temp }}/release
+
+      - name: 安装镜像上传工具
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y skopeo
+
+      - name: 登录 ghcr.io
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # 只使用已验证的产物；正式 Release 是最后写入的完成标志
+      - name: 集中发布
+        run: bash scripts/publish.sh "$VERSION" "$RUNNER_TEMP/release"
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ghcr.io/chen8945/ani-rss
+
+      - name: 清理已发布产物
+        # 发布失败时保留产物供重试；清理失败不影响已完成的发布
+        run: |
+          gh api --method DELETE "repos/$GH_REPO/actions/artifacts/$ARTIFACT_ID" || \
+            echo "::warning::发布已完成，产物清理失败，将在 7 天后自动过期"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          ARTIFACT_ID: ${{ needs.build.outputs.artifact-id }}

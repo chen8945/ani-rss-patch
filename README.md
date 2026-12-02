@@ -27,10 +27,14 @@
 1. 查询上游 `releases/latest`，与本仓库最新 Release 对比，相同则跳过；
 2. 检出上游该版本 tag，从新到旧应用第一个可用补丁，在本地提交到 `patch` 分支并打同名 tag；
 3. `package.sh` 构建 JAR；
-4. 构建并推送 Docker 镜像到 `ghcr.io/chen8945/ani-rss`（`latest` / `vX.Y.Z` 及 openj9 变体，amd64+arm64）；
-5. 全部构建成功后推送分支和版本 tag，最后发布 Release 并附 `ani-rss.jar`，跟随上游不再发布 EXE。
+4. 构建两种 Docker 镜像（temurin / openj9，amd64+arm64），仅导出本地 OCI 文件；
+5. 校验并保存 JAR、更新说明、镜像与 Git bundle，全部准备成功后才启动独立的 `publish` job；
+6. 原子推送 `ani-rss`、`patch` 和版本 tag，再创建或复用 Release 草稿并上传 `ani-rss.jar`；
+7. 上传两个版本镜像至 `ghcr.io/chen8945/ani-rss`，再更新 `latest` / `openj9`，最后公开 Release。
 
-Release 作为版本检查的完成标志；构建或镜像发布失败时，不发布新 Release，重跑可继续构建该版本。
+正式 Release 作为版本检查的完成标志；构建阶段失败不更新正式分支、镜像标签或 Release。发布阶段失败时可能已有部分更新，Release 仅在最后一步公开，可选择 **Re-run failed jobs（重新运行失败的作业）**，复用同一次运行保存的产物继续发布，不重新构建。发布成功后删除本次产物，清理失败仅警告；失败运行的产物保留 7 天，过期后需要重新运行全部作业。
+构建和发布 job 各限时 15 分钟。两种镜像分别使用独立缓存，缓存导出失败不阻止发布。版本查询仅将本仓库的 404 视为尚无 Release，其他错误最多尝试 3 次后停止。
+Git 的三个引用通过 `--atomic` 保证全部更新或全部不更新，`ani-rss` 允许跟随上游重写历史。Git、镜像仓库与 Release 之间不支持跨服务原子提交；不自动回滚已发布内容。旧运行若已落后于上游最新 Release 会拒绝发布，已公开的版本不会重复修改。
 CI 只处理上游最新 Release，不补发中间版本。例如本仓库为 `v3.2.47`、上游最新为 `v3.2.49` 时，会在 `v3.2.49` 源码上应用兼容补丁，成功后直接发布 `v3.2.49` 的 tag 和 Release。
 
 ## 应用内更新
