@@ -12,9 +12,10 @@
       <div class="field-grid mt-14">
         <div class="basic-field">
           <label class="basic-field-label">RSS 间隔</label>
+          <!-- 允许将 RSS 轮询间隔设为 1 分钟。 -->
           <el-input-number v-model:model-value="props.config.rssSleepMinutes"
                            :disabled="!props.config.rss"
-                           :min="10"
+                           :min="1"
                            class="full-width">
             <template #suffix>
               <span>分钟</span>

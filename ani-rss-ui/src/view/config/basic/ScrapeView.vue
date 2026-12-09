@@ -1,5 +1,15 @@
 <template>
   <div class="basic-panel">
+    <!-- bangumi.ini 在下载时独立生成，入口置于自动刮削上方。 -->
+    <section class="basic-block">
+      <div class="block-header-row">
+        <div>
+          <div class="basic-block-title no-margin">bangumi.ini</div>
+          <div class="basic-desc">下载时自动生成 无需开启自动刮削</div>
+        </div>
+        <el-switch v-model="props.config['bangumiIniEnabled']"/>
+      </div>
+    </section>
     <section class="basic-block">
       <div class="block-header-row">
         <div>
@@ -18,16 +28,6 @@
             </template>
           </el-input-number>
           <div class="basic-desc">自动强制刮削最近更新集的元数据</div>
-        </div>
-
-        <div class="basic-field">
-          <label class="basic-field-label">附加元数据</label>
-          <div class="chip-wrap">
-            <label class="option-chip" :class="{ 'is-checked': props.config['bangumiIniEnabled'] }">
-              <el-checkbox label="bangumi.ini" v-model="props.config['bangumiIniEnabled']"/>
-            </label>
-          </div>
-          <div class="basic-desc">在目录中生成 bangumi.ini 信息文件</div>
         </div>
       </div>
     </section>
@@ -125,28 +125,6 @@ let props = defineProps(['config'])
   font-size: 12px;
   font-weight: 550;
   color: var(--el-text-color-secondary);
-}
-
-.chip-wrap {
-  display: flex;
-  align-items: center;
-  min-height: 32px;
-}
-
-.option-chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 12px;
-  border-radius: 9px;
-  border: 1px solid var(--app-border);
-  background: var(--el-fill-color-lighter);
-  cursor: pointer;
-  transition: border-color 0.16s ease, background-color 0.16s ease;
-}
-
-.option-chip.is-checked {
-  border-color: color-mix(in srgb, var(--el-color-primary) 30%, transparent);
-  background: color-mix(in srgb, var(--el-color-primary) 10%, transparent);
 }
 
 .mono-input :deep(.el-input__inner) {

@@ -36,8 +36,9 @@ public class UpdateService {
                 .setLatest("")
                 .setMarkdownBody("");
         try {
+            // 自动与手动更新统一使用本仓库构建的补丁版本，保留上游 JAR 更新逻辑。
             UpdateInfo updateInfo = githubService.getUpdateInfo(
-                    "wushuo894", "ani-rss", "ani-rss.jar", version
+                    "chen8945", "ani-rss-patch", "ani-rss.jar", version
             );
 
             BeanUtil.copyProperties(updateInfo, about, "version");

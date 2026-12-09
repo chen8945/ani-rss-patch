@@ -221,9 +221,10 @@
           <div class="update-version-row">
             <span class="update-old-ver">v{{ props.config.version }}</span>
             <span class="update-arrow">→</span>
+            <!-- 版本链接指向本仓库的补丁版本 Release。 -->
             <a
                 class="update-new-ver"
-                :href="`https://github.com/wushuo894/ani-rss/releases/tag/v${about.latest}`"
+                :href="`https://github.com/chen8945/ani-rss-patch/releases/tag/v${about.latest}`"
                 target="_blank"
                 rel="noopener noreferrer">
               v{{ about.latest }}
@@ -240,9 +241,10 @@
       <div class="update-notes-card">
         <div class="update-notes-head">
           <span>更新内容</span>
+          <!-- 更新内容链接与补丁版本的更新源保持一致。 -->
           <a
               class="update-release-link"
-              :href="`https://github.com/wushuo894/ani-rss/releases/tag/v${about.latest}`"
+              :href="`https://github.com/chen8945/ani-rss-patch/releases/tag/v${about.latest}`"
               target="_blank"
               rel="noopener noreferrer">
             GitHub Release →

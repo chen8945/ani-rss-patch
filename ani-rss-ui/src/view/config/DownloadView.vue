@@ -39,9 +39,10 @@
         </button>
       </div>
 
+      <!-- qBittorrent 恢复用户名后，与 Transmission 共用三字段布局。 -->
       <div
           class="connection-grid"
-          :class="{ 'is-three-fields': props.config.downloadToolType !== 'qBittorrent' && props.config.downloadToolType !== 'Aria2' }">
+          :class="{ 'is-three-fields': props.config.downloadToolType !== 'Aria2' }">
         <div class="connection-field connection-field-host">
           <label class="connection-field-label">访问地址</label>
           <el-input
@@ -56,11 +57,27 @@
           </el-input>
         </div>
 
+        <!-- qBittorrent 与 Transmission 共用用户名输入框，qB 留空使用 ApiKey。 -->
+        <div v-if="props.config.downloadToolType !== 'Aria2'" class="connection-field">
+          <label class="connection-field-label">用户名</label>
+          <el-input
+              v-model.trim="props.config.downloadToolUsername"
+              :placeholder="props.config.downloadToolType === 'qBittorrent' ? 'username (留空使用ApiKey)' : 'username'"
+              autocomplete="new-password">
+            <template #prefix>
+              <el-icon class="el-input__icon">
+                <User/>
+              </el-icon>
+            </template>
+          </el-input>
+        </div>
+
         <div v-if="props.config.downloadToolType === 'qBittorrent'" class="connection-field">
-          <label class="connection-field-label">ApiKey</label>
+          <!-- 按用户名显示密码或 ApiKey 提示，与双模式认证入口一致。 -->
+          <label class="connection-field-label">{{ props.config.downloadToolUsername ? '密码' : 'ApiKey' }}</label>
           <el-input
               v-model.trim="props.config.downloadToolPassword"
-              placeholder="qbt_xxxx"
+              :placeholder="props.config.downloadToolUsername ? 'password' : 'qbt_xxxx'"
               show-password
               autocomplete="new-password">
             <template #prefix>
@@ -88,19 +105,6 @@
 
         <template v-else>
           <div class="connection-field">
-            <label class="connection-field-label">用户名</label>
-            <el-input
-                v-model.trim="props.config.downloadToolUsername"
-                placeholder="username"
-                autocomplete="new-password">
-              <template #prefix>
-                <el-icon class="el-input__icon">
-                  <User/>
-                </el-icon>
-              </template>
-            </el-input>
-          </div>
-          <div class="connection-field">
             <label class="connection-field-label">密码</label>
             <el-input
                 v-model.trim="props.config.downloadToolPassword"
@@ -117,8 +121,9 @@
         </template>
       </div>
 
+      <!-- 账号密码模式不提示 ApiKey 格式错误。 -->
       <div
-          v-if="props.config.downloadToolType === 'qBittorrent' && !(props.config.downloadToolPassword || '').startsWith('qbt_')"
+          v-if="props.config.downloadToolType === 'qBittorrent' && !props.config.downloadToolUsername && !(props.config.downloadToolPassword || '').startsWith('qbt_')"
           class="connection-warning">
         <el-alert show-icon type="warning" :closable="false">
           <template #title>
@@ -336,7 +341,8 @@ const offlineList = ref([
 ])
 
 const downloadTools = [
-  {label: 'qBittorrent', value: 'qBittorrent', desc: '推荐 · ApiKey 鉴权'},
+  // qBittorrent 同时支持 ApiKey 与账号密码认证。
+  {label: 'qBittorrent', value: 'qBittorrent', desc: '推荐 · ApiKey / 账号密码鉴权'},
   {label: 'Transmission', value: 'Transmission', desc: '轻量 · 账号密码鉴权'},
   {label: 'Aria2', value: 'Aria2', desc: '通用 · RPC 密钥鉴权'}
 ]
