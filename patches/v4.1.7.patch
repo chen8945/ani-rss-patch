@@ -1,0 +1,382 @@
+diff --git a/ani-rss-application/src/main/java/ani/rss/download/qBittorrent.java b/ani-rss-application/src/main/java/ani/rss/download/qBittorrent.java
+index 75e3295..47530f9 100644
+--- a/ani-rss-application/src/main/java/ani/rss/download/qBittorrent.java
++++ b/ani-rss-application/src/main/java/ani/rss/download/qBittorrent.java
+@@ -98,5 +98,5 @@ public class qBittorrent implements BaseDownload {
+ 
+-        if (!password.startsWith("qbt_")) {
+-            log.warn("qBittorrent 未正确配置 ApiKey");
+-            return false;
++        // 继续走上游的 ApiKey 校验，其他密码使用会话登录。
++        if (!isApiKey(password)) {
++            return loginWithPassword(test, config, host, password);
+         }
+@@ -115,2 +115,31 @@ public class qBittorrent implements BaseDownload {
+ 
++    // 账密登录的响应可能为空，会话 Cookie 由 HttpReq 的全局管理器维护。
++    private Boolean loginWithPassword(Boolean test, Config config, String host, String password) {
++        String username = config.getDownloadToolUsername();
++        if (StrUtil.isBlank(username)) {
++            log.warn("qBittorrent 未配置用户名或 ApiKey");
++            return false;
++        }
++
++        try {
++            if (!Boolean.TRUE.equals(test) && HttpReq.post(host + "/api/v2/app/version")
++                    .thenFunction(HttpResponse::isOk)) {
++                return true;
++            }
++
++            return HttpReq.post(host + "/api/v2/auth/login")
++                    .form("username", username)
++                    .form("password", password)
++                    .disableCookie()
++                    .thenFunction(res -> {
++                        HttpReq.assertStatus(res);
++                        String body = res.body();
++                        return StrUtil.isBlank(body) || "Ok.".equalsIgnoreCase(body);
++                    });
++        } catch (Exception e) {
++            log.error("登录 qBittorrent 失败 {}", ExceptionUtils.getMessage(e));
++            return false;
++        }
++    }
++
+     @Override
+@@ -579,5 +608,3 @@ public class qBittorrent implements BaseDownload {
+         String downloadToolHost = CONFIG.getDownloadToolHost();
+-        String downloadToolPassword = CONFIG.getDownloadToolPassword();
+-        return HttpReq.post(downloadToolHost + path)
+-                .header(Header.AUTHORIZATION, "Bearer " + downloadToolPassword);
++        return addAuth(HttpReq.post(downloadToolHost + path));
+     }
+@@ -586,5 +613,16 @@ public class qBittorrent implements BaseDownload {
+         String downloadToolHost = CONFIG.getDownloadToolHost();
+-        String downloadToolPassword = CONFIG.getDownloadToolPassword();
+-        return HttpReq.get(downloadToolHost + path)
+-                .header(Header.AUTHORIZATION, "Bearer " + downloadToolPassword);
++        return addAuth(HttpReq.get(downloadToolHost + path));
++    }
++
++    // 只有 ApiKey 请求添加 Bearer 头，账号密码请求使用已建立的会话。
++    private static HttpRequest addAuth(HttpRequest request) {
++        String password = CONFIG.getDownloadToolPassword();
++        if (isApiKey(password)) {
++            request.header(Header.AUTHORIZATION, "Bearer " + password);
++        }
++        return request;
++    }
++
++    private static boolean isApiKey(String password) {
++        return password != null && password.startsWith("qbt_");
+     }
+diff --git a/ani-rss-application/src/main/java/ani/rss/notification/BaseNotification.java b/ani-rss-application/src/main/java/ani/rss/notification/BaseNotification.java
+index ad7d88f..d5543c5 100644
+--- a/ani-rss-application/src/main/java/ani/rss/notification/BaseNotification.java
++++ b/ani-rss-application/src/main/java/ani/rss/notification/BaseNotification.java
+@@ -110,7 +110,11 @@ public interface BaseNotification {
+ 
++        // 通知标题只剥离 TMDB ID，保留年份和原始订阅数据。
++        notificationTemplate = notificationTemplate.replace("${title}",
++                ReUtil.replaceAll(StrUtil.nullToEmpty(ani.getTitle()), StringEnum.TMDB_ID_REG, ""));
++        notificationTemplate = notificationTemplate.replace("${themoviedbName}",
++                ReUtil.replaceAll(StrUtil.nullToEmpty(ani.getThemoviedbName()), StringEnum.TMDB_ID_REG, ""));
++
+         List<Func1<Ani, Object>> list = List.of(
+-                Ani::getTitle,
+                 Ani::getScore,
+                 Ani::getSeason,
+-                Ani::getThemoviedbName,
+                 Ani::getBgmUrl,
+@@ -134,2 +138,7 @@ public interface BaseNotification {
+ 
++        // Bangumi ID 仅取自已保存的链接，链接缺失或不匹配时留空。
++        String bgmId = ReUtil.get("(?i)^https?://[^/?#\\s]+/subject/([0-9]+)/?(?:[?#].*)?$",
++                StrUtil.nullToEmpty(ani.getBgmUrl()).trim(), 1);
++        notificationTemplate = notificationTemplate.replace("${bgmid}", StrUtil.nullToEmpty(bgmId));
++
+         String tmdbUrl = "";
+@@ -150,5 +159,8 @@ public interface BaseNotification {
+ 
+-        DownloadService downloadService = SpringUtil.getBean(DownloadService.class);
+-        String downloadPath = downloadService.getDownloadPath(ani);
+-        notificationTemplate = notificationTemplate.replace("${downloadPath}", downloadPath);
++        // 仅在模板使用下载路径时解析目录，避免其他变量受路径解析影响。
++        if (notificationTemplate.contains("${downloadPath}")) {
++            DownloadService downloadService = SpringUtil.getBean(DownloadService.class);
++            String downloadPath = downloadService.getDownloadPath(ani);
++            notificationTemplate = notificationTemplate.replace("${downloadPath}", downloadPath);
++        }
+ 
+diff --git a/ani-rss-application/src/main/java/ani/rss/service/DownloadService.java b/ani-rss-application/src/main/java/ani/rss/service/DownloadService.java
+index 252eae7..700e03e 100644
+--- a/ani-rss-application/src/main/java/ani/rss/service/DownloadService.java
++++ b/ani-rss-application/src/main/java/ani/rss/service/DownloadService.java
+@@ -47,2 +47,11 @@ public class DownloadService {
+ 
++    // 下载流程独立生成元数据，写入失败只记录日志。
++    private void saveBangumiIniForDownload(Ani ani) {
++        try {
++            scrapeService.saveBangumiIni(ani, false);
++        } catch (Exception e) {
++            log.error("生成 bangumi.ini 失败 {}", ani.getTitle(), e);
++        }
++    }
++
+     /**
+@@ -54,2 +63,3 @@ public class DownloadService {
+     public void downloadAni(Ani ani) {
++        saveBangumiIniForDownload(ani);
+         Boolean delete = CONFIG.getDelete();
+@@ -470,2 +480,4 @@ public class DownloadService {
+         }
++        // 下载器此时可能已创建目录，补生成下载开始时跳过的元数据。
++        saveBangumiIniForDownload(ani);
+         String text = StrFormatter.format("{} 下载完成", name);
+diff --git a/ani-rss-application/src/main/java/ani/rss/service/ScrapeService.java b/ani-rss-application/src/main/java/ani/rss/service/ScrapeService.java
+index d9fb12b..81d0fd4 100644
+--- a/ani-rss-application/src/main/java/ani/rss/service/ScrapeService.java
++++ b/ani-rss-application/src/main/java/ani/rss/service/ScrapeService.java
+@@ -336,11 +336,7 @@ public class ScrapeService {
+     /**
+-     * 保存 bangumi.ini
+-     *
+-     * @param ani   订阅
+-     * @param force 强制
++     * 季目录保存条目和偏移，剧集父目录保存整剧条目。
++     * 保留刮削调用签名，是否已生成由配置目录中的标记决定。
+      */
+     public void saveBangumiIni(Ani ani, Boolean force) {
+-        Boolean bangumiIniEnabled = CONFIG.getBangumiIniEnabled();
+-        if (!bangumiIniEnabled) {
+-            // 未开启 bangumi.ini
++        if (!Boolean.TRUE.equals(CONFIG.getBangumiIniEnabled())) {
+             return;
+@@ -348,10 +344,5 @@ public class ScrapeService {
+ 
+-        String downloadPath = downloadService.getDownloadPath(ani);
+-
+-        File file = new File(downloadPath, "bangumi.ini");
+-        if (!force) {
+-            if (file.exists()) {
+-                // 非强制模式
+-                return;
+-            }
++        File seasonDir = new File(downloadService.getDownloadPath(ani));
++        if (!seasonDir.isDirectory()) {
++            return;
+         }
+@@ -359,15 +350,37 @@ public class ScrapeService {
+         String subjectId = BgmUtil.getSubjectId(ani);
+-        Integer offset = ani.getOffset();
++        if (StrUtil.isBlank(subjectId)) {
++            return;
++        }
+ 
+-        String s = """
+-                [Bangumi]
+-                id={}
+-                offset={}
+-                """;
++        File marker = new File(ConfigUtil.getConfigDir(), "bangumi_ini/" + subjectId);
++        // 路径和条目在锁外解析，只串行处理文件写入与生成标记。
++        synchronized (this) {
++            if (marker.exists()) {
++                return;
++            }
+ 
+-        s = StrUtil.format(s, subjectId, offset);
++            String metadata = StrUtil.format("[Bangumi]\nid={}\n", subjectId);
++            int offset = Objects.requireNonNullElse(ani.getOffset(), 0);
++            writeBangumiIni(seasonDir, metadata + "offset=" + offset + "\n");
+ 
+-        FileUtil.writeUtf8String(s, file);
++            if (!Boolean.TRUE.equals(ani.getOva())) {
++                File seriesDir = seasonDir.getParentFile();
++                if (seriesDir == null) {
++                    return;
++                }
++                writeBangumiIni(seriesDir, metadata);
++            }
+ 
+-        log.info("已保存 {}", file);
++            // 两层都准备好后再落标记，写入失败可在下次下载时重试。
++            FileUtil.touch(marker);
++        }
++    }
++
++    // 保留已存在的文件，避免覆盖手动维护的条目和偏移。
++    private void writeBangumiIni(File directory, String metadata) {
++        File file = new File(directory, "bangumi.ini");
++        if (!file.isFile()) {
++            FileUtil.writeUtf8String(metadata, file);
++            log.info("已保存 {}", file);
++        }
+     }
+diff --git a/ani-rss-application/src/main/java/ani/rss/service/UpdateService.java b/ani-rss-application/src/main/java/ani/rss/service/UpdateService.java
+index 5f6ea77..60bd005 100644
+--- a/ani-rss-application/src/main/java/ani/rss/service/UpdateService.java
++++ b/ani-rss-application/src/main/java/ani/rss/service/UpdateService.java
+@@ -32,3 +32,4 @@ public class UpdateService {
+     public synchronized UpdateInfo checkUpdate() {
+-        return githubService.getUpdateInfo("wushuo894", "ani-rss", "ani-rss.jar", MavenUtils.getVersion());
++        // 检查和安装更新时统一使用本仓库发布的补丁构建。
++        return githubService.getUpdateInfo("chen8945", "ani-rss-patch", "ani-rss.jar", MavenUtils.getVersion());
+     }
+diff --git a/ani-rss-application/src/main/java/ani/rss/util/other/BgmMetadataUtil.java b/ani-rss-application/src/main/java/ani/rss/util/other/BgmMetadataUtil.java
+index 6df41a0..c4db1a7 100644
+--- a/ani-rss-application/src/main/java/ani/rss/util/other/BgmMetadataUtil.java
++++ b/ani-rss-application/src/main/java/ani/rss/util/other/BgmMetadataUtil.java
+@@ -74,3 +74,4 @@ public final class BgmMetadataUtil {
+ 
+-        return TmdbUtils.getFinalName(title, tmdb);
++        // Bangumi 命名使用当前条目年份，TMDB 只追加条目 ID。
++        return TmdbUtils.appendTmdbId(title, tmdb);
+     }
+diff --git a/ani-rss-application/src/main/java/ani/rss/util/other/TmdbUtils.java b/ani-rss-application/src/main/java/ani/rss/util/other/TmdbUtils.java
+index 3e2e01a..8a6ccd8 100644
+--- a/ani-rss-application/src/main/java/ani/rss/util/other/TmdbUtils.java
++++ b/ani-rss-application/src/main/java/ani/rss/util/other/TmdbUtils.java
+@@ -93,2 +93,10 @@ public class TmdbUtils {
+ 
++        return appendTmdbId(title, tmdb);
++    }
++
++    // 共用 TMDB 后缀规则，保留调用方已确定的年份。
++    public static String appendTmdbId(String title, Tmdb tmdb) {
++        if (tmdb == null) {
++            return title;
++        }
+         boolean tmdbId = CONFIG.getTmdbId();
+diff --git a/ani-rss-ui/src/view/config/AboutView.vue b/ani-rss-ui/src/view/config/AboutView.vue
+index ec18fd3..68f3a4c 100644
+--- a/ani-rss-ui/src/view/config/AboutView.vue
++++ b/ani-rss-ui/src/view/config/AboutView.vue
+@@ -226,3 +226,3 @@
+                 class="update-new-ver"
+-                :href="`https://github.com/wushuo894/ani-rss/releases/tag/v${updateInfo.latest}`"
++                :href="patchReleaseUrl"
+                 target="_blank"
+@@ -245,3 +245,3 @@
+               class="update-release-link"
+-              :href="`https://github.com/wushuo894/ani-rss/releases/tag/v${updateInfo.latest}`"
++              :href="patchReleaseUrl"
+               target="_blank"
+@@ -374,2 +374,6 @@ const update = async () => {
+ const updateInfo = ref(null)
++// 更新弹窗的版本号和发行说明链接共用补丁仓库地址。
++const patchReleaseUrl = computed(() =>
++    "https://github.com/chen8945/ani-rss-patch/releases/tag/v" + (updateInfo.value?.latest ?? "")
++)
+ const updateChecking = ref(false)
+diff --git a/ani-rss-ui/src/view/config/DownloadView.vue b/ani-rss-ui/src/view/config/DownloadView.vue
+index 0f25b0d..6daec26 100644
+--- a/ani-rss-ui/src/view/config/DownloadView.vue
++++ b/ani-rss-ui/src/view/config/DownloadView.vue
+@@ -119,3 +119,3 @@
+           class="connection-grid"
+-          :class="{ 'is-three-fields': props.config.downloadToolType !== 'qBittorrent' && props.config.downloadToolType !== 'Aria2' }">
++          :class="{ 'is-three-fields': props.config.downloadToolType !== 'Aria2' }">
+         <div class="connection-field connection-field-host">
+@@ -134,18 +134,3 @@
+ 
+-        <div v-if="props.config.downloadToolType === 'qBittorrent'" class="connection-field">
+-          <label class="connection-field-label">ApiKey</label>
+-          <el-input
+-              v-model.trim="props.config.downloadToolPassword"
+-              placeholder="qbt_xxxx"
+-              show-password
+-              autocomplete="new-password">
+-            <template #prefix>
+-              <el-icon class="el-input__icon">
+-                <Key/>
+-              </el-icon>
+-            </template>
+-          </el-input>
+-        </div>
+-
+-        <div v-else-if="props.config.downloadToolType === 'Aria2'" class="connection-field">
++        <div v-if="props.config.downloadToolType === 'Aria2'" class="connection-field">
+           <label class="connection-field-label">RPC 密钥</label>
+@@ -169,3 +154,3 @@
+                 v-model.trim="props.config.downloadToolUsername"
+-                placeholder="username"
++                :placeholder="isQbittorrent ? '留空使用 ApiKey' : 'username'"
+                 autocomplete="new-password">
+@@ -180,3 +165,3 @@
+             <label class="connection-field-label">
+-              {{ props.config.downloadToolType === 'Transmission' ? '密码' : '密码 / Token' }}
++              {{ connectionAuth.label }}
+             </label>
+@@ -184,3 +169,3 @@
+                 v-model.trim="props.config.downloadToolPassword"
+-                :placeholder="props.config.downloadToolType === 'Transmission' ? 'password' : '密码或 API Token'"
++                :placeholder="connectionAuth.placeholder"
+                 show-password
+@@ -198,3 +183,3 @@
+       <div
+-          v-if="props.config.downloadToolType === 'qBittorrent' && !(props.config.downloadToolPassword || '').startsWith('qbt_')"
++          v-if="isQbittorrentApiKey && !(props.config.downloadToolPassword || '').startsWith('qbt_')"
+           class="connection-warning">
+@@ -395,2 +380,13 @@ const props = defineProps(['config'])
+ 
++// qBittorrent 复用连接表单，用户名为空时提示输入 ApiKey。
++const isQbittorrent = computed(() => props.config.downloadToolType === 'qBittorrent')
++const isQbittorrentApiKey = computed(() => isQbittorrent.value && !props.config.downloadToolUsername)
++const connectionAuth = computed(() => {
++  if (isQbittorrentApiKey.value) return {label: 'ApiKey', placeholder: 'qbt_xxxx'}
++  if (isQbittorrent.value || props.config.downloadToolType === 'Transmission') {
++    return {label: '密码', placeholder: 'password'}
++  }
++  return {label: '密码 / Token', placeholder: '密码或 API Token'}
++})
++
+ const offlineList = ref([
+@@ -423,3 +419,3 @@ const offlineList = ref([
+ const builtInToolMeta = {
+-  qBittorrent: {label: 'qBittorrent', desc: '推荐 · ApiKey 鉴权'},
++  qBittorrent: {label: 'qBittorrent', desc: '推荐 · 支持 ApiKey 与账号密码'},
+   Transmission: {label: 'Transmission', desc: '轻量 · 账号密码鉴权'},
+diff --git a/ani-rss-ui/src/view/config/basic/RssView.vue b/ani-rss-ui/src/view/config/basic/RssView.vue
+index 3c849f8..3ad3fff 100644
+--- a/ani-rss-ui/src/view/config/basic/RssView.vue
++++ b/ani-rss-ui/src/view/config/basic/RssView.vue
+@@ -16,5 +16,6 @@
+                            :disabled="!props.config.rss"
+-                           :min="10"
++                           :min="1"
+                            class="full-width">
+             <template #suffix>
++              <!-- RSS 间隔允许设为 1 分钟。 -->
+               <span>分钟</span>
+diff --git a/ani-rss-ui/src/view/config/basic/ScrapeView.vue b/ani-rss-ui/src/view/config/basic/ScrapeView.vue
+index fcfb29c..1e50bd2 100644
+--- a/ani-rss-ui/src/view/config/basic/ScrapeView.vue
++++ b/ani-rss-ui/src/view/config/basic/ScrapeView.vue
+@@ -2,2 +2,13 @@
+   <div class="basic-panel">
++    <!-- 单独控制下载时生成 bangumi.ini。 -->
++    <section class="basic-block">
++      <div class="block-header-row">
++        <div class="basic-desc">下载时自动生成，无需开启自动刮削</div>
++        <div class="chip-wrap">
++          <label class="option-chip" :class="{ 'is-checked': props.config['bangumiIniEnabled'] }">
++            <el-checkbox label="bangumi.ini" v-model="props.config['bangumiIniEnabled']"/>
++          </label>
++        </div>
++      </div>
++    </section>
+     <section class="basic-block">
+@@ -21,12 +32,2 @@
+         </div>
+-
+-        <div class="basic-field">
+-          <label class="basic-field-label">附加元数据</label>
+-          <div class="chip-wrap">
+-            <label class="option-chip" :class="{ 'is-checked': props.config['bangumiIniEnabled'] }">
+-              <el-checkbox label="bangumi.ini" v-model="props.config['bangumiIniEnabled']"/>
+-            </label>
+-          </div>
+-          <div class="basic-desc">在目录中生成 bangumi.ini 信息文件</div>
+-        </div>
+       </div>
