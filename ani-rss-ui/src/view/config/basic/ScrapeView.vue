@@ -1,5 +1,16 @@
 <template>
   <div class="basic-panel">
+    <!-- 单独控制下载时生成 bangumi.ini。 -->
+    <section class="basic-block">
+      <div class="block-header-row">
+        <div class="basic-desc">下载时自动生成，无需开启自动刮削</div>
+        <div class="chip-wrap">
+          <label class="option-chip" :class="{ 'is-checked': props.config['bangumiIniEnabled'] }">
+            <el-checkbox label="bangumi.ini" v-model="props.config['bangumiIniEnabled']"/>
+          </label>
+        </div>
+      </div>
+    </section>
     <section class="basic-block">
       <div class="block-header-row">
         <div>
@@ -18,16 +29,6 @@
             </template>
           </el-input-number>
           <div class="basic-desc">自动强制刮削最近更新集的元数据</div>
-        </div>
-
-        <div class="basic-field">
-          <label class="basic-field-label">附加元数据</label>
-          <div class="chip-wrap">
-            <label class="option-chip" :class="{ 'is-checked': props.config['bangumiIniEnabled'] }">
-              <el-checkbox label="bangumi.ini" v-model="props.config['bangumiIniEnabled']"/>
-            </label>
-          </div>
-          <div class="basic-desc">在目录中生成 bangumi.ini 信息文件</div>
         </div>
       </div>
     </section>

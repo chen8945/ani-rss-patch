@@ -224,7 +224,7 @@
             <span class="update-arrow">→</span>
             <a
                 class="update-new-ver"
-                :href="`https://github.com/wushuo894/ani-rss/releases/tag/v${updateInfo.latest}`"
+                :href="patchReleaseUrl"
                 target="_blank"
                 rel="noopener noreferrer">
               v{{ updateInfo.latest }}
@@ -243,7 +243,7 @@
           <span>更新内容</span>
           <a
               class="update-release-link"
-              :href="`https://github.com/wushuo894/ani-rss/releases/tag/v${updateInfo.latest}`"
+              :href="patchReleaseUrl"
               target="_blank"
               rel="noopener noreferrer">
             GitHub Release →
@@ -372,6 +372,10 @@ const update = async () => {
 }
 
 const updateInfo = ref(null)
+// 更新弹窗的版本号和发行说明链接共用补丁仓库地址。
+const patchReleaseUrl = computed(() =>
+    "https://github.com/chen8945/ani-rss-patch/releases/tag/v" + (updateInfo.value?.latest ?? "")
+)
 const updateChecking = ref(false)
 
 /** 页面加载时查询一次，弹窗复用这次结果。 */

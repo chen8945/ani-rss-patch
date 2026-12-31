@@ -96,9 +96,9 @@ public class qBittorrent implements BaseDownload {
             return false;
         }
 
-        if (!password.startsWith("qbt_")) {
-            log.warn("qBittorrent 未正确配置 ApiKey");
-            return false;
+        // 继续走上游的 ApiKey 校验，其他密码使用会话登录。
+        if (!isApiKey(password)) {
+            return loginWithPassword(test, config, host, password);
         }
 
         try {
@@ -111,6 +111,35 @@ public class qBittorrent implements BaseDownload {
             log.error("登录 qBittorrent 失败 {}", message);
         }
         return false;
+    }
+
+    // 账密登录的响应可能为空，会话 Cookie 由 HttpReq 的全局管理器维护。
+    private Boolean loginWithPassword(Boolean test, Config config, String host, String password) {
+        String username = config.getDownloadToolUsername();
+        if (StrUtil.isBlank(username)) {
+            log.warn("qBittorrent 未配置用户名或 ApiKey");
+            return false;
+        }
+
+        try {
+            if (!Boolean.TRUE.equals(test) && HttpReq.post(host + "/api/v2/app/version")
+                    .thenFunction(HttpResponse::isOk)) {
+                return true;
+            }
+
+            return HttpReq.post(host + "/api/v2/auth/login")
+                    .form("username", username)
+                    .form("password", password)
+                    .disableCookie()
+                    .thenFunction(res -> {
+                        HttpReq.assertStatus(res);
+                        String body = res.body();
+                        return StrUtil.isBlank(body) || "Ok.".equalsIgnoreCase(body);
+                    });
+        } catch (Exception e) {
+            log.error("登录 qBittorrent 失败 {}", ExceptionUtils.getMessage(e));
+            return false;
+        }
     }
 
     @Override
@@ -577,16 +606,25 @@ public class qBittorrent implements BaseDownload {
 
     public static HttpRequest postApi(String path) {
         String downloadToolHost = CONFIG.getDownloadToolHost();
-        String downloadToolPassword = CONFIG.getDownloadToolPassword();
-        return HttpReq.post(downloadToolHost + path)
-                .header(Header.AUTHORIZATION, "Bearer " + downloadToolPassword);
+        return addAuth(HttpReq.post(downloadToolHost + path));
     }
 
     public static HttpRequest getApi(String path) {
         String downloadToolHost = CONFIG.getDownloadToolHost();
-        String downloadToolPassword = CONFIG.getDownloadToolPassword();
-        return HttpReq.get(downloadToolHost + path)
-                .header(Header.AUTHORIZATION, "Bearer " + downloadToolPassword);
+        return addAuth(HttpReq.get(downloadToolHost + path));
+    }
+
+    // 只有 ApiKey 请求添加 Bearer 头，账号密码请求使用已建立的会话。
+    private static HttpRequest addAuth(HttpRequest request) {
+        String password = CONFIG.getDownloadToolPassword();
+        if (isApiKey(password)) {
+            request.header(Header.AUTHORIZATION, "Bearer " + password);
+        }
+        return request;
+    }
+
+    private static boolean isApiKey(String password) {
+        return password != null && password.startsWith("qbt_");
     }
 
 }

@@ -108,11 +108,15 @@ public interface BaseNotification {
         notificationTemplate = notificationTemplate.replace("${month}", String.valueOf(month));
         notificationTemplate = notificationTemplate.replace("${date}", String.valueOf(date));
 
+        // 通知标题只剥离 TMDB ID，保留年份和原始订阅数据。
+        notificationTemplate = notificationTemplate.replace("${title}",
+                ReUtil.replaceAll(StrUtil.nullToEmpty(ani.getTitle()), StringEnum.TMDB_ID_REG, ""));
+        notificationTemplate = notificationTemplate.replace("${themoviedbName}",
+                ReUtil.replaceAll(StrUtil.nullToEmpty(ani.getThemoviedbName()), StringEnum.TMDB_ID_REG, ""));
+
         List<Func1<Ani, Object>> list = List.of(
-                Ani::getTitle,
                 Ani::getScore,
                 Ani::getSeason,
-                Ani::getThemoviedbName,
                 Ani::getBgmUrl,
                 Ani::getCurrentEpisodeNumber,
                 Ani::getTotalEpisodeNumber,
@@ -132,6 +136,11 @@ public interface BaseNotification {
                 .orElse("");
         notificationTemplate = notificationTemplate.replace("${tmdbid}", tmdbId);
 
+        // Bangumi ID 仅取自已保存的链接，链接缺失或不匹配时留空。
+        String bgmId = ReUtil.get("(?i)^https?://[^/?#\\s]+/subject/([0-9]+)/?(?:[?#].*)?$",
+                StrUtil.nullToEmpty(ani.getBgmUrl()).trim(), 1);
+        notificationTemplate = notificationTemplate.replace("${bgmid}", StrUtil.nullToEmpty(bgmId));
+
         String tmdbUrl = "";
         if (StrUtil.isNotBlank(tmdbId)) {
             Boolean ova = Opt.ofNullable(ani)
@@ -148,9 +157,12 @@ public interface BaseNotification {
         notificationTemplate = notificationTemplate.replace("${emoji}", emoji);
         notificationTemplate = notificationTemplate.replace("${action}", action);
 
-        DownloadService downloadService = SpringUtil.getBean(DownloadService.class);
-        String downloadPath = downloadService.getDownloadPath(ani);
-        notificationTemplate = notificationTemplate.replace("${downloadPath}", downloadPath);
+        // 仅在模板使用下载路径时解析目录，避免其他变量受路径解析影响。
+        if (notificationTemplate.contains("${downloadPath}")) {
+            DownloadService downloadService = SpringUtil.getBean(DownloadService.class);
+            String downloadPath = downloadService.getDownloadPath(ani);
+            notificationTemplate = notificationTemplate.replace("${downloadPath}", downloadPath);
+        }
 
         if (notificationTemplate.contains("${jpTitle}")) {
             String jpTitle = RenameUtil.getJpTitle(ani);

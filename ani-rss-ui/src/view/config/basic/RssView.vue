@@ -14,9 +14,10 @@
           <label class="basic-field-label">RSS 间隔</label>
           <el-input-number v-model:model-value="props.config.rssSleepMinutes"
                            :disabled="!props.config.rss"
-                           :min="10"
+                           :min="1"
                            class="full-width">
             <template #suffix>
+              <!-- RSS 间隔允许设为 1 分钟。 -->
               <span>分钟</span>
             </template>
           </el-input-number>
