@@ -91,6 +91,14 @@ public class TmdbUtils {
             title = StrFormatter.format("{} ({})", title, DateUtil.year(tmdb.getDate()));
         }
 
+        return appendTmdbId(title, tmdb);
+    }
+
+    // 共用 TMDB 后缀规则，保留调用方已确定的年份。
+    public static String appendTmdbId(String title, Tmdb tmdb) {
+        if (tmdb == null) {
+            return title;
+        }
         boolean tmdbId = CONFIG.getTmdbId();
         boolean tmdbIdPlexMode = CONFIG.getTmdbIdPlexMode();
         if (tmdbId) {

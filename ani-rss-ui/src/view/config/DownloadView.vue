@@ -117,7 +117,7 @@
       <div
           v-else
           class="connection-grid"
-          :class="{ 'is-three-fields': props.config.downloadToolType !== 'qBittorrent' && props.config.downloadToolType !== 'Aria2' }">
+          :class="{ 'is-three-fields': props.config.downloadToolType !== 'Aria2' }">
         <div class="connection-field connection-field-host">
           <label class="connection-field-label">访问地址</label>
           <el-input
@@ -132,22 +132,7 @@
           </el-input>
         </div>
 
-        <div v-if="props.config.downloadToolType === 'qBittorrent'" class="connection-field">
-          <label class="connection-field-label">ApiKey</label>
-          <el-input
-              v-model.trim="props.config.downloadToolPassword"
-              placeholder="qbt_xxxx"
-              show-password
-              autocomplete="new-password">
-            <template #prefix>
-              <el-icon class="el-input__icon">
-                <Key/>
-              </el-icon>
-            </template>
-          </el-input>
-        </div>
-
-        <div v-else-if="props.config.downloadToolType === 'Aria2'" class="connection-field">
+        <div v-if="props.config.downloadToolType === 'Aria2'" class="connection-field">
           <label class="connection-field-label">RPC 密钥</label>
           <el-input
               v-model.trim="props.config.downloadToolPassword"
@@ -167,7 +152,7 @@
             <label class="connection-field-label">用户名</label>
             <el-input
                 v-model.trim="props.config.downloadToolUsername"
-                placeholder="username"
+                :placeholder="isQbittorrent ? '留空使用 ApiKey' : 'username'"
                 autocomplete="new-password">
               <template #prefix>
                 <el-icon class="el-input__icon">
@@ -178,11 +163,11 @@
           </div>
           <div class="connection-field">
             <label class="connection-field-label">
-              {{ props.config.downloadToolType === 'Transmission' ? '密码' : '密码 / Token' }}
+              {{ connectionAuth.label }}
             </label>
             <el-input
                 v-model.trim="props.config.downloadToolPassword"
-                :placeholder="props.config.downloadToolType === 'Transmission' ? 'password' : '密码或 API Token'"
+                :placeholder="connectionAuth.placeholder"
                 show-password
                 autocomplete="new-password">
               <template #prefix>
@@ -196,7 +181,7 @@
       </div>
 
       <div
-          v-if="props.config.downloadToolType === 'qBittorrent' && !(props.config.downloadToolPassword || '').startsWith('qbt_')"
+          v-if="isQbittorrentApiKey && !(props.config.downloadToolPassword || '').startsWith('qbt_')"
           class="connection-warning">
         <el-alert show-icon type="warning" :closable="false">
           <template #title>
@@ -393,6 +378,17 @@ import * as http from "@/js/http.js";
 
 const props = defineProps(['config'])
 
+// qBittorrent 复用连接表单，用户名为空时提示输入 ApiKey。
+const isQbittorrent = computed(() => props.config.downloadToolType === 'qBittorrent')
+const isQbittorrentApiKey = computed(() => isQbittorrent.value && !props.config.downloadToolUsername)
+const connectionAuth = computed(() => {
+  if (isQbittorrentApiKey.value) return {label: 'ApiKey', placeholder: 'qbt_xxxx'}
+  if (isQbittorrent.value || props.config.downloadToolType === 'Transmission') {
+    return {label: '密码', placeholder: 'password'}
+  }
+  return {label: '密码 / Token', placeholder: '密码或 API Token'}
+})
+
 const offlineList = ref([
   {
     label: '115 开放平台',
@@ -421,7 +417,7 @@ const offlineList = ref([
 ])
 
 const builtInToolMeta = {
-  qBittorrent: {label: 'qBittorrent', desc: '推荐 · ApiKey 鉴权'},
+  qBittorrent: {label: 'qBittorrent', desc: '推荐 · 支持 ApiKey 与账号密码'},
   Transmission: {label: 'Transmission', desc: '轻量 · 账号密码鉴权'},
   Aria2: {label: 'Aria2', desc: '通用 · RPC 密钥鉴权'}
 }

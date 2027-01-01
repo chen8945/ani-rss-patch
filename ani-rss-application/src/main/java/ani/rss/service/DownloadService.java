@@ -45,6 +45,15 @@ public class DownloadService {
     @Resource
     private DownloadPathResolver downloadPathResolver;
 
+    // 下载流程独立生成元数据，写入失败只记录日志。
+    private void saveBangumiIniForDownload(Ani ani) {
+        try {
+            scrapeService.saveBangumiIni(ani, false);
+        } catch (Exception e) {
+            log.error("生成 bangumi.ini 失败 {}", ani.getTitle(), e);
+        }
+    }
+
     /**
      * 下载动漫
      *
@@ -52,6 +61,7 @@ public class DownloadService {
      */
     @Synchronized("LOCK")
     public void downloadAni(Ani ani) {
+        saveBangumiIniForDownload(ani);
         Boolean delete = CONFIG.getDelete();
         Boolean autoDisabled = CONFIG.getAutoDisabled();
         Integer downloadCount = CONFIG.getDownloadCount();
@@ -468,6 +478,8 @@ public class DownloadService {
                 log.error(e.getMessage(), e);
             }
         }
+        // 下载器此时可能已创建目录，补生成下载开始时跳过的元数据。
+        saveBangumiIniForDownload(ani);
         String text = StrFormatter.format("{} 下载完成", name);
         if (tags.contains(TorrentsTagEnum.STANDBY_RSS.getValue())) {
             text = StrFormatter.format("(备用RSS) {}", text);

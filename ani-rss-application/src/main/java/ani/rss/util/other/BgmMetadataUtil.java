@@ -72,7 +72,8 @@ public final class BgmMetadataUtil {
             title = StrFormatter.format("{} ({})", title, DateUtil.year(date));
         }
 
-        return TmdbUtils.getFinalName(title, tmdb);
+        // Bangumi 命名使用当前条目年份，TMDB 只追加条目 ID。
+        return TmdbUtils.appendTmdbId(title, tmdb);
     }
 
     /**

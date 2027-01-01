@@ -334,42 +334,55 @@ public class ScrapeService {
     }
 
     /**
-     * 保存 bangumi.ini
-     *
-     * @param ani   订阅
-     * @param force 强制
+     * 季目录保存条目和偏移，剧集父目录保存整剧条目。
+     * 保留刮削调用签名，是否已生成由配置目录中的标记决定。
      */
     public void saveBangumiIni(Ani ani, Boolean force) {
-        Boolean bangumiIniEnabled = CONFIG.getBangumiIniEnabled();
-        if (!bangumiIniEnabled) {
-            // 未开启 bangumi.ini
+        if (!Boolean.TRUE.equals(CONFIG.getBangumiIniEnabled())) {
             return;
         }
 
-        String downloadPath = downloadService.getDownloadPath(ani);
-
-        File file = new File(downloadPath, "bangumi.ini");
-        if (!force) {
-            if (file.exists()) {
-                // 非强制模式
-                return;
-            }
+        File seasonDir = new File(downloadService.getDownloadPath(ani));
+        if (!seasonDir.isDirectory()) {
+            return;
         }
 
         String subjectId = BgmUtil.getSubjectId(ani);
-        Integer offset = ani.getOffset();
+        if (StrUtil.isBlank(subjectId)) {
+            return;
+        }
 
-        String s = """
-                [Bangumi]
-                id={}
-                offset={}
-                """;
+        File marker = new File(ConfigUtil.getConfigDir(), "bangumi_ini/" + subjectId);
+        // 路径和条目在锁外解析，只串行处理文件写入与生成标记。
+        synchronized (this) {
+            if (marker.exists()) {
+                return;
+            }
 
-        s = StrUtil.format(s, subjectId, offset);
+            String metadata = StrUtil.format("[Bangumi]\nid={}\n", subjectId);
+            int offset = Objects.requireNonNullElse(ani.getOffset(), 0);
+            writeBangumiIni(seasonDir, metadata + "offset=" + offset + "\n");
 
-        FileUtil.writeUtf8String(s, file);
+            if (!Boolean.TRUE.equals(ani.getOva())) {
+                File seriesDir = seasonDir.getParentFile();
+                if (seriesDir == null) {
+                    return;
+                }
+                writeBangumiIni(seriesDir, metadata);
+            }
 
-        log.info("已保存 {}", file);
+            // 两层都准备好后再落标记，写入失败可在下次下载时重试。
+            FileUtil.touch(marker);
+        }
+    }
+
+    // 保留已存在的文件，避免覆盖手动维护的条目和偏移。
+    private void writeBangumiIni(File directory, String metadata) {
+        File file = new File(directory, "bangumi.ini");
+        if (!file.isFile()) {
+            FileUtil.writeUtf8String(metadata, file);
+            log.info("已保存 {}", file);
+        }
     }
 
 }
