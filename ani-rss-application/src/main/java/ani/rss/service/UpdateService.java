@@ -30,7 +30,8 @@ public class UpdateService {
      * 查询当前程序可用的 GitHub 发布版本。
      */
     public synchronized UpdateInfo checkUpdate() {
-        return githubService.getUpdateInfo("wushuo894", "ani-rss", "ani-rss.jar", MavenUtils.getVersion());
+        // 检查和安装更新时统一使用本仓库发布的补丁构建。
+        return githubService.getUpdateInfo("chen8945", "ani-rss-patch", "ani-rss.jar", MavenUtils.getVersion());
     }
 
     /**
